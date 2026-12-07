@@ -366,4 +366,19 @@ impl Position {
         }
         pos
     }
+
+    /// Returns the position with the side to move passing: no piece moves, the
+    /// en passant square is cleared and the other side is to move. Only for the
+    /// search's null-move pruning; must not be called when in check.
+    pub fn make_null_move(&self) -> Position {
+        let mut pos = *self;
+        if let Some(sq) = pos.ep {
+            pos.hash ^= ZOBRIST.ep_file[sq.file() as usize];
+        }
+        pos.ep = None;
+        pos.halfmove = pos.halfmove.saturating_add(1);
+        pos.side = pos.side.flip();
+        pos.hash ^= ZOBRIST.side;
+        pos
+    }
 }
