@@ -45,7 +45,7 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> std::io::Result<()> {
             Some("go") => {
                 if tokens.get(1) == Some(&"perft") {
                     let depth = tokens.get(2).and_then(|d| d.parse().ok()).unwrap_or(1);
-                    let mut total = 0;
+                    let mut total = if depth == 0 { 1 } else { 0 };
                     for (m, nodes) in divide(&pos, depth) {
                         writeln!(out, "{}: {}", m.to_uci(), nodes)?;
                         total += nodes;

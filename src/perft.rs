@@ -18,10 +18,14 @@ pub fn perft(pos: &Position, depth: u32) -> u64 {
 }
 
 /// Perft split by first move. Used to find which move a wrong count hides behind.
+/// Empty at depth 0, where there is no first move to split by.
 pub fn divide(pos: &Position, depth: u32) -> Vec<(Move, u64)> {
+    if depth == 0 {
+        return Vec::new();
+    }
     legal_moves(pos)
         .iter()
-        .map(|&m| (m, perft(&pos.make_move(m), depth.saturating_sub(1))))
+        .map(|&m| (m, perft(&pos.make_move(m), depth - 1)))
         .collect()
 }
 

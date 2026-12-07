@@ -4,7 +4,7 @@
 //! `Position` is `Copy`. Making a move returns a new position and leaves the
 //! old one untouched, so there is no unmake.
 
-use crate::bitboard::{bishop_attacks, king_attacks, knight_attacks, lsb, pawn_attacks, rook_attacks};
+use crate::bitboard::{bishop_attacks, king_attacks, knight_attacks, lsb, pawn_attacks, rook_attacks, RANK_1, RANK_8};
 use crate::types::{Color, Move, MoveKind, Piece, PieceType, Square};
 use crate::zobrist::ZOBRIST;
 
@@ -73,6 +73,9 @@ impl Position {
             let mut file = 0u8;
             for c in row.chars() {
                 if let Some(digit) = c.to_digit(10) {
+                    if !(1..=8).contains(&digit) || file as u32 + digit > 8 {
+                        return Err(format!("rank {} does not have 8 squares", rank + 1));
+                    }
                     file += digit as u8;
                 } else {
                     let piece = Piece::from_char(c).ok_or_else(|| format!("bad piece letter '{c}'"))?;
@@ -91,6 +94,12 @@ impl Position {
             if pos.pieces(color, PieceType::King).count_ones() != 1 {
                 return Err(format!("{color:?} must have exactly one king"));
             }
+            if pos.color_bb(color).count_ones() > 16 {
+                return Err(format!("{color:?} has more than 16 pieces"));
+            }
+        }
+        if (pos.pieces[PieceType::Pawn.idx()] & (RANK_1 | RANK_8)) != 0 {
+            return Err("pawns cannot stand on the first or eighth rank".to_string());
         }
 
         pos.side = match parts[1] {
@@ -110,12 +119,36 @@ impl Position {
                 };
             }
         }
+        // Keep only rights whose king and rook are still on their home squares,
+        // so move generation never castles with a piece that is not there.
+        for (right, color, king, rook) in [
+            (WHITE_KINGSIDE, Color::White, 4, 7),
+            (WHITE_QUEENSIDE, Color::White, 4, 0),
+            (BLACK_KINGSIDE, Color::Black, 60, 63),
+            (BLACK_QUEENSIDE, Color::Black, 60, 56),
+        ] {
+            let home = |sq: u8, kind| pos.board[sq as usize] == Some(Piece { color, kind });
+            if !home(king, PieceType::King) || !home(rook, PieceType::Rook) {
+                pos.castling &= !right;
+            }
+        }
 
         if parts[3] != "-" {
             let sq = Square::parse(parts[3]).ok_or_else(|| format!("bad en passant square '{}'", parts[3]))?;
-            // Keep the square only if a pawn of the side to move could capture onto it.
-            // Two positions that differ only in an unusable en passant square are the same position.
-            if pawn_attacks(pos.side.flip(), sq) & pos.pieces(pos.side, PieceType::Pawn) != 0 {
+            // Keep the square only if it is one a double push could have just passed over
+            // and a pawn of the side to move could capture onto it. Two positions that
+            // differ only in an unusable en passant square are the same position.
+            let them = pos.side.flip();
+            let (ep_rank, pushed_rank, start_rank) = match pos.side {
+                Color::White => (5, 4, 6),
+                Color::Black => (2, 3, 1),
+            };
+            let pushed = Square::new(sq.file(), pushed_rank);
+            let plausible = sq.rank() == ep_rank
+                && pos.board[sq.idx()].is_none()
+                && pos.board[Square::new(sq.file(), start_rank).idx()].is_none()
+                && pos.board[pushed.idx()] == Some(Piece { color: them, kind: PieceType::Pawn });
+            if plausible && pawn_attacks(them, sq) & pos.pieces(pos.side, PieceType::Pawn) != 0 {
                 pos.ep = Some(sq);
             }
         }
@@ -125,6 +158,12 @@ impl Position {
         }
         if let Some(s) = parts.get(5) {
             pos.fullmove = s.parse().map_err(|_| format!("bad fullmove number '{s}'"))?;
+        }
+
+        // The side that just moved may not have left its king attacked.
+        let them = pos.side.flip();
+        if pos.is_attacked(pos.king_sq(them), pos.side) {
+            return Err(format!("{them:?} is in check but it is not their move"));
         }
 
         pos.hash = pos.compute_hash();
@@ -284,7 +323,7 @@ impl Position {
         }
         pos.ep = None;
         pos.hash ^= ZOBRIST.castling[pos.castling as usize];
-        pos.halfmove += 1;
+        pos.halfmove = pos.halfmove.saturating_add(1);
 
         if kind == MoveKind::EnPassant {
             pos.remove(Square::new(to.file(), from.rank()));
@@ -323,7 +362,7 @@ impl Position {
         pos.side = them;
         pos.hash ^= ZOBRIST.side;
         if us == Color::Black {
-            pos.fullmove += 1;
+            pos.fullmove = pos.fullmove.saturating_add(1);
         }
         pos
     }

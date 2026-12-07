@@ -120,3 +120,53 @@ fn check_detection() {
     assert!(pos.is_attacked(Square::parse("e1").unwrap(), Color::Black));
     assert!(!pos.is_attacked(Square::parse("d1").unwrap(), Color::Black));
 }
+
+#[test]
+fn castling_rights_without_king_or_rook_at_home_are_dropped() {
+    let no_rooks = Position::from_fen("4k3/8/8/8/8/8/8/4K3 w KQkq - 0 1").unwrap();
+    assert_eq!(no_rooks.castling(), 0);
+    let king_moved = Position::from_fen("r3k2r/8/8/8/8/8/8/R4K1R w KQkq - 0 1").unwrap();
+    assert_eq!(king_moved.to_fen(), "r3k2r/8/8/8/8/8/8/R4K1R w kq - 0 1");
+    let one_rook = Position::from_fen("r3k3/8/8/8/8/8/8/4K2R w KQkq - 0 1").unwrap();
+    assert_eq!(one_rook.to_fen(), "r3k3/8/8/8/8/8/8/4K2R w Kq - 0 1");
+}
+
+#[test]
+fn impossible_en_passant_square_is_dropped() {
+    // d5 attacks e6, but no black pawn stands on e5.
+    let no_pawn = Position::from_fen("4k3/8/8/3P4/8/8/8/4K3 w - e6 0 1").unwrap();
+    assert_eq!(no_pawn.ep(), None);
+    // Wrong rank for the side to move.
+    let wrong_rank = Position::from_fen("4k3/8/8/8/8/8/3P4/4K3 w - e3 0 1").unwrap();
+    assert_eq!(wrong_rank.ep(), None);
+    // Target square occupied.
+    let occupied = Position::from_fen("4k3/8/4n3/3Pp3/8/8/8/4K3 w - e6 0 1").unwrap();
+    assert_eq!(occupied.ep(), None);
+    // A real one is kept.
+    let real = Position::from_fen("4k3/8/8/3Pp3/8/8/8/4K3 w - e6 0 1").unwrap();
+    assert_eq!(real.ep(), Square::parse("e6"));
+}
+
+#[test]
+fn illegal_positions_are_rejected() {
+    assert!(Position::from_fen("4k3/4R3/8/8/8/8/8/n3K3 w - - 0 1").is_err(), "side not to move in check");
+    assert!(Position::from_fen("4k2P/8/8/8/8/8/8/4K3 w - - 0 1").is_err(), "pawn on rank 8");
+    assert!(Position::from_fen("4k3/8/8/8/8/8/8/p3K3 w - - 0 1").is_err(), "pawn on rank 1");
+    assert!(Position::from_fen("QQQQQQQQ/QQQQQQQQ/QQ6/8/8/8/8/k3K3 w - - 0 1").is_err(), "17 white pieces");
+}
+
+#[test]
+fn bad_rank_digits_are_rejected() {
+    let long_rank = format!("{}3/8/8/8/8/8/8/4K2k w - - 0 1", "9".repeat(29));
+    assert!(Position::from_fen(&long_rank).is_err(), "digits summing past 255");
+    assert!(Position::from_fen("4k3/8/8/8/8/8/8/4K2k0 w - - 0 1").is_err(), "digit 0");
+    assert!(Position::from_fen("4k3/9/8/8/8/8/8/4K3 w - - 0 1").is_err(), "digit 9");
+    assert!(Position::from_fen("4k3/8/8/8/8/8/8/4K3p1 w - - 0 1").is_err(), "piece past h-file");
+}
+
+#[test]
+fn move_counters_saturate_instead_of_overflowing() {
+    let pos = Position::from_fen("4k3/8/8/8/8/8/8/4K3 b - - 65535 65535").unwrap();
+    let next = pos.make_move(Move::new(Square::parse("e8").unwrap(), Square::parse("d8").unwrap(), MoveKind::Normal));
+    assert_eq!(next.to_fen(), "3k4/8/8/8/8/8/8/4K3 w - - 65535 65535");
+}

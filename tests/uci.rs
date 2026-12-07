@@ -63,3 +63,18 @@ fn stops_at_quit_and_ignores_unknown_commands() {
 fn bench_command_prints_the_signature() {
     assert!(session("bench\n").contains("500117 nodes"));
 }
+
+#[test]
+fn perft_zero_counts_one_node() {
+    let out = session("position startpos\ngo perft 0\n");
+    assert!(out.contains("Nodes searched: 1"), "{out}");
+    assert!(!out.contains("e2e4"), "{out}");
+}
+
+#[test]
+fn inconsistent_fens_do_not_crash_go() {
+    for fen in ["4k3/8/8/8/8/8/8/4K3 w KQ - 0 1", "4k3/8/8/3P4/8/8/8/4K3 w - e6 0 1"] {
+        let out = session(&format!("position fen {fen}\ngo depth 1\n"));
+        assert!(out.contains("bestmove "), "{fen}: {out}");
+    }
+}
