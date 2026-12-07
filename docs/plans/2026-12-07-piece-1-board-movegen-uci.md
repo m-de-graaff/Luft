@@ -10,7 +10,9 @@
 
 **Design:** `docs/design/2026-12-07-luft-engine.md`. This plan covers piece 1 only.
 
-**Status of the code below:** every file in this plan was compiled and run on 2026-12-07 with Rust 1.97.1 on Windows. All 41 tests pass, the slow perft test passes (about 595 million positions in 30 s, roughly 20 million per second on one thread), `cargo clippy --all-targets` is clean, and `luft bench` prints `500117 nodes`. The plan is still a hypothesis on your machine: if a step's result differs from what is written, stop and find out why before going on.
+**Status of the code below:** every file in this plan was compiled and run on 2026-12-07 with Rust 1.97.1 on Windows. All 41 tests pass, the slow perft test passes (about 595 million positions in 30 s, roughly 20 million per second on one thread), `cargo clippy --all-targets` is clean, and `luft bench` prints `500117 nodes`.
+
+**Amended 2026-12-07 after execution.** Code review of the first build found that `from_fen` accepted inconsistent positions (castling rights with no rook, impossible en passant squares, the side not to move in check), and each one crashed the engine on `go`. It also found that `go perft 0` gave the wrong count and that the move counters could overflow. The code, tests and counts below include those fixes: 48 tests now, re-run with Rust 1.100.1. `luft bench` still prints `500117 nodes`. The plan is still a hypothesis on your machine: if a step's result differs from what is written, stop and find out why before going on.
 
 ## Global Constraints
 
@@ -21,6 +23,8 @@
 - Squares are numbered 0..=63 with a1 = 0, h1 = 7, a8 = 56, h8 = 63. Files and ranks are 0..=7.
 - Castling is encoded as the king's move (`e1g1`, `e1c1`, `e8g8`, `e8c8`), which is also UCI notation.
 - The en passant square is stored only when a pawn of the side to move attacks it. A FEN that names an unusable en passant square is read as having none.
+- `from_fen` returns only positions that move generation can handle. It drops castling rights whose king or rook is not on its home square. It drops an en passant square that no double push could have produced: wrong rank, an occupied square, no enemy pawn just past it, or that pawn's start square occupied. It rejects positions where the side not to move is in check, pawns stand on the first or eighth rank, or a side has more than 16 pieces. It rejects rank digits outside 1–8 and ranks that run past the h-file. The engine never panics on a FEN it accepted.
+- Move counters saturate at `u16::MAX` rather than overflow.
 - Tests live in `tests/` as integration tests, one file per module.
 - `Cargo.lock` is committed (the crate builds a binary).
 
@@ -774,7 +778,7 @@ git commit -m "Add bitboard attack lookups with magic sliders"
   - `luft::position::{WHITE_KINGSIDE, WHITE_QUEENSIDE, BLACK_KINGSIDE, BLACK_QUEENSIDE}: u8` = 1, 2, 4, 8
   - `luft::position::START_FEN: &str`
   - `luft::position::Position` (`Clone + Copy + PartialEq + Debug`) with:
-    - `startpos() -> Position`, `from_fen(&str) -> Result<Position, String>`, `to_fen(&self) -> String`
+    - `startpos() -> Position`, `from_fen(&str) -> Result<Position, String>` (validates as described under Global Constraints), `to_fen(&self) -> String`
     - `side(&self) -> Color`, `castling(&self) -> u8`, `ep(&self) -> Option<Square>`, `halfmove(&self) -> u16`, `hash(&self) -> u64`
     - `piece_on(&self, Square) -> Option<Piece>`, `pieces(&self, Color, PieceType) -> u64`, `color_bb(&self, Color) -> u64`, `occupied(&self) -> u64`, `king_sq(&self, Color) -> Square`
     - `compute_hash(&self) -> u64` — from scratch; must always equal `hash()`
@@ -908,6 +912,56 @@ fn check_detection() {
     assert!(pos.is_attacked(Square::parse("e1").unwrap(), Color::Black));
     assert!(!pos.is_attacked(Square::parse("d1").unwrap(), Color::Black));
 }
+
+#[test]
+fn castling_rights_without_king_or_rook_at_home_are_dropped() {
+    let no_rooks = Position::from_fen("4k3/8/8/8/8/8/8/4K3 w KQkq - 0 1").unwrap();
+    assert_eq!(no_rooks.castling(), 0);
+    let king_moved = Position::from_fen("r3k2r/8/8/8/8/8/8/R4K1R w KQkq - 0 1").unwrap();
+    assert_eq!(king_moved.to_fen(), "r3k2r/8/8/8/8/8/8/R4K1R w kq - 0 1");
+    let one_rook = Position::from_fen("r3k3/8/8/8/8/8/8/4K2R w KQkq - 0 1").unwrap();
+    assert_eq!(one_rook.to_fen(), "r3k3/8/8/8/8/8/8/4K2R w Kq - 0 1");
+}
+
+#[test]
+fn impossible_en_passant_square_is_dropped() {
+    // d5 attacks e6, but no black pawn stands on e5.
+    let no_pawn = Position::from_fen("4k3/8/8/3P4/8/8/8/4K3 w - e6 0 1").unwrap();
+    assert_eq!(no_pawn.ep(), None);
+    // Wrong rank for the side to move.
+    let wrong_rank = Position::from_fen("4k3/8/8/8/8/8/3P4/4K3 w - e3 0 1").unwrap();
+    assert_eq!(wrong_rank.ep(), None);
+    // Target square occupied.
+    let occupied = Position::from_fen("4k3/8/4n3/3Pp3/8/8/8/4K3 w - e6 0 1").unwrap();
+    assert_eq!(occupied.ep(), None);
+    // A real one is kept.
+    let real = Position::from_fen("4k3/8/8/3Pp3/8/8/8/4K3 w - e6 0 1").unwrap();
+    assert_eq!(real.ep(), Square::parse("e6"));
+}
+
+#[test]
+fn illegal_positions_are_rejected() {
+    assert!(Position::from_fen("4k3/4R3/8/8/8/8/8/n3K3 w - - 0 1").is_err(), "side not to move in check");
+    assert!(Position::from_fen("4k2P/8/8/8/8/8/8/4K3 w - - 0 1").is_err(), "pawn on rank 8");
+    assert!(Position::from_fen("4k3/8/8/8/8/8/8/p3K3 w - - 0 1").is_err(), "pawn on rank 1");
+    assert!(Position::from_fen("QQQQQQQQ/QQQQQQQQ/QQ6/8/8/8/8/k3K3 w - - 0 1").is_err(), "17 white pieces");
+}
+
+#[test]
+fn bad_rank_digits_are_rejected() {
+    let long_rank = format!("{}3/8/8/8/8/8/8/4K2k w - - 0 1", "9".repeat(29));
+    assert!(Position::from_fen(&long_rank).is_err(), "digits summing past 255");
+    assert!(Position::from_fen("4k3/8/8/8/8/8/8/4K2k0 w - - 0 1").is_err(), "digit 0");
+    assert!(Position::from_fen("4k3/9/8/8/8/8/8/4K3 w - - 0 1").is_err(), "digit 9");
+    assert!(Position::from_fen("4k3/8/8/8/8/8/8/4K3p1 w - - 0 1").is_err(), "piece past h-file");
+}
+
+#[test]
+fn move_counters_saturate_instead_of_overflowing() {
+    let pos = Position::from_fen("4k3/8/8/8/8/8/8/4K3 b - - 65535 65535").unwrap();
+    let next = pos.make_move(Move::new(Square::parse("e8").unwrap(), Square::parse("d8").unwrap(), MoveKind::Normal));
+    assert_eq!(next.to_fen(), "3k4/8/8/8/8/8/8/4K3 w - - 65535 65535");
+}
 ```
 
 - [ ] **Step 2: Run it, confirm it fails**
@@ -1002,7 +1056,7 @@ pub static ZOBRIST: Zobrist = Zobrist::new();
 //! `Position` is `Copy`. Making a move returns a new position and leaves the
 //! old one untouched, so there is no unmake.
 
-use crate::bitboard::{bishop_attacks, king_attacks, knight_attacks, lsb, pawn_attacks, rook_attacks};
+use crate::bitboard::{bishop_attacks, king_attacks, knight_attacks, lsb, pawn_attacks, rook_attacks, RANK_1, RANK_8};
 use crate::types::{Color, Move, MoveKind, Piece, PieceType, Square};
 use crate::zobrist::ZOBRIST;
 
@@ -1071,6 +1125,9 @@ impl Position {
             let mut file = 0u8;
             for c in row.chars() {
                 if let Some(digit) = c.to_digit(10) {
+                    if !(1..=8).contains(&digit) || file as u32 + digit > 8 {
+                        return Err(format!("rank {} does not have 8 squares", rank + 1));
+                    }
                     file += digit as u8;
                 } else {
                     let piece = Piece::from_char(c).ok_or_else(|| format!("bad piece letter '{c}'"))?;
@@ -1089,6 +1146,12 @@ impl Position {
             if pos.pieces(color, PieceType::King).count_ones() != 1 {
                 return Err(format!("{color:?} must have exactly one king"));
             }
+            if pos.color_bb(color).count_ones() > 16 {
+                return Err(format!("{color:?} has more than 16 pieces"));
+            }
+        }
+        if (pos.pieces[PieceType::Pawn.idx()] & (RANK_1 | RANK_8)) != 0 {
+            return Err("pawns cannot stand on the first or eighth rank".to_string());
         }
 
         pos.side = match parts[1] {
@@ -1108,12 +1171,36 @@ impl Position {
                 };
             }
         }
+        // Keep only rights whose king and rook are still on their home squares,
+        // so move generation never castles with a piece that is not there.
+        for (right, color, king, rook) in [
+            (WHITE_KINGSIDE, Color::White, 4, 7),
+            (WHITE_QUEENSIDE, Color::White, 4, 0),
+            (BLACK_KINGSIDE, Color::Black, 60, 63),
+            (BLACK_QUEENSIDE, Color::Black, 60, 56),
+        ] {
+            let home = |sq: u8, kind| pos.board[sq as usize] == Some(Piece { color, kind });
+            if !home(king, PieceType::King) || !home(rook, PieceType::Rook) {
+                pos.castling &= !right;
+            }
+        }
 
         if parts[3] != "-" {
             let sq = Square::parse(parts[3]).ok_or_else(|| format!("bad en passant square '{}'", parts[3]))?;
-            // Keep the square only if a pawn of the side to move could capture onto it.
-            // Two positions that differ only in an unusable en passant square are the same position.
-            if pawn_attacks(pos.side.flip(), sq) & pos.pieces(pos.side, PieceType::Pawn) != 0 {
+            // Keep the square only if it is one a double push could have just passed over
+            // and a pawn of the side to move could capture onto it. Two positions that
+            // differ only in an unusable en passant square are the same position.
+            let them = pos.side.flip();
+            let (ep_rank, pushed_rank, start_rank) = match pos.side {
+                Color::White => (5, 4, 6),
+                Color::Black => (2, 3, 1),
+            };
+            let pushed = Square::new(sq.file(), pushed_rank);
+            let plausible = sq.rank() == ep_rank
+                && pos.board[sq.idx()].is_none()
+                && pos.board[Square::new(sq.file(), start_rank).idx()].is_none()
+                && pos.board[pushed.idx()] == Some(Piece { color: them, kind: PieceType::Pawn });
+            if plausible && pawn_attacks(them, sq) & pos.pieces(pos.side, PieceType::Pawn) != 0 {
                 pos.ep = Some(sq);
             }
         }
@@ -1123,6 +1210,12 @@ impl Position {
         }
         if let Some(s) = parts.get(5) {
             pos.fullmove = s.parse().map_err(|_| format!("bad fullmove number '{s}'"))?;
+        }
+
+        // The side that just moved may not have left its king attacked.
+        let them = pos.side.flip();
+        if pos.is_attacked(pos.king_sq(them), pos.side) {
+            return Err(format!("{them:?} is in check but it is not their move"));
         }
 
         pos.hash = pos.compute_hash();
@@ -1282,7 +1375,7 @@ impl Position {
         }
         pos.ep = None;
         pos.hash ^= ZOBRIST.castling[pos.castling as usize];
-        pos.halfmove += 1;
+        pos.halfmove = pos.halfmove.saturating_add(1);
 
         if kind == MoveKind::EnPassant {
             pos.remove(Square::new(to.file(), from.rank()));
@@ -1321,7 +1414,7 @@ impl Position {
         pos.side = them;
         pos.hash ^= ZOBRIST.side;
         if us == Color::Black {
-            pos.fullmove += 1;
+            pos.fullmove = pos.fullmove.saturating_add(1);
         }
         pos
     }
@@ -1331,7 +1424,7 @@ impl Position {
 - [ ] **Step 4: Run it, confirm it passes**
 
 Run: `cargo test --test position`
-Expect: `12 passed`.
+Expect: `17 passed`.
 
 Run: `cargo clippy --all-targets`
 Expect: no warnings.
@@ -1367,7 +1460,7 @@ git commit -m "Add Position with FEN, Zobrist hashing and make_move"
   - `luft::movegen::legal_moves(pos: &Position) -> MoveList`
   - `luft::movegen::parse_uci_move(pos: &Position, text: &str) -> Option<Move>` — `None` unless `text` is a legal move
   - `luft::perft::perft(pos: &Position, depth: u32) -> u64`
-  - `luft::perft::divide(pos: &Position, depth: u32) -> Vec<(Move, u64)>`
+  - `luft::perft::divide(pos: &Position, depth: u32) -> Vec<(Move, u64)>`, empty at depth 0
   - `luft::perft::BENCH: [(&str, u32); 6]` and `luft::perft::bench() -> u64` (returns 500117)
 
 - [ ] **Step 1: Write the failing test**
@@ -1680,10 +1773,14 @@ pub fn perft(pos: &Position, depth: u32) -> u64 {
 }
 
 /// Perft split by first move. Used to find which move a wrong count hides behind.
+/// Empty at depth 0, where there is no first move to split by.
 pub fn divide(pos: &Position, depth: u32) -> Vec<(Move, u64)> {
+    if depth == 0 {
+        return Vec::new();
+    }
     legal_moves(pos)
         .iter()
-        .map(|&m| (m, perft(&pos.make_move(m), depth.saturating_sub(1))))
+        .map(|&m| (m, perft(&pos.make_move(m), depth - 1)))
         .collect()
 }
 
@@ -1858,7 +1955,7 @@ git commit -m "Add random-game fuzz test against shakmaty"
 - Produces:
   - `luft::uci::run<R: BufRead, W: Write>(input: R, out: &mut W) -> std::io::Result<()>`
   - Binary `luft`: no arguments runs the UCI loop on stdin/stdout; `luft bench` prints `500117 nodes`
-  - Commands handled: `uci`, `isready`, `ucinewgame`, `position startpos|fen ... [moves ...]`, `go perft N`, `go ...` (answers `bestmove`), `d` (prints `Fen: ...`), `bench`, `quit`. Unknown commands are ignored.
+  - Commands handled: `uci`, `isready`, `ucinewgame`, `position startpos|fen ... [moves ...]`, `go perft N` (`N` = 0 reports one node), `go ...` (answers `bestmove`), `d` (prints `Fen: ...`), `bench`, `quit`. Unknown commands are ignored.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1929,6 +2026,21 @@ fn stops_at_quit_and_ignores_unknown_commands() {
 #[test]
 fn bench_command_prints_the_signature() {
     assert!(session("bench\n").contains("500117 nodes"));
+}
+
+#[test]
+fn perft_zero_counts_one_node() {
+    let out = session("position startpos\ngo perft 0\n");
+    assert!(out.contains("Nodes searched: 1"), "{out}");
+    assert!(!out.contains("e2e4"), "{out}");
+}
+
+#[test]
+fn inconsistent_fens_do_not_crash_go() {
+    for fen in ["4k3/8/8/8/8/8/8/4K3 w KQ - 0 1", "4k3/8/8/3P4/8/8/8/4K3 w - e6 0 1"] {
+        let out = session(&format!("position fen {fen}\ngo depth 1\n"));
+        assert!(out.contains("bestmove "), "{fen}: {out}");
+    }
 }
 ```
 
@@ -2001,7 +2113,7 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> std::io::Result<()> {
             Some("go") => {
                 if tokens.get(1) == Some(&"perft") {
                     let depth = tokens.get(2).and_then(|d| d.parse().ok()).unwrap_or(1);
-                    let mut total = 0;
+                    let mut total = if depth == 0 { 1 } else { 0 };
                     for (m, nodes) in divide(&pos, depth) {
                         writeln!(out, "{}: {}", m.to_uci(), nodes)?;
                         total += nodes;
@@ -2045,7 +2157,7 @@ fn main() -> io::Result<()> {
 - [ ] **Step 4: Run it, confirm it passes**
 
 Run: `cargo test`
-Expect: every test file reports `ok`; 41 passed in total, 1 ignored.
+Expect: every test file reports `ok`; 48 passed in total, 1 ignored.
 
 Run: `cargo clippy --all-targets`
 Expect: no warnings.
@@ -2083,7 +2195,7 @@ git commit -m "Add UCI loop and luft binary"
 
 ## Done when
 
-- `cargo test` passes (41 tests) and `cargo test --release --test perft -- --ignored` passes.
+- `cargo test` passes (48 tests) and `cargo test --release --test perft -- --ignored` passes.
 - `luft bench` prints `500117 nodes`.
 - Luft completes a self-play game in a GUI without an illegal move.
 
