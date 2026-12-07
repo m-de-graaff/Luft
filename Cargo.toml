@@ -1,0 +1,15 @@
+[package]
+name = "luft"
+version = "0.1.0"
+edition = "2021"
+
+[dev-dependencies]
+shakmaty = "0.27"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[profile.test]
+opt-level = 3
