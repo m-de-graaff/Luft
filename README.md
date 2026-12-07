@@ -16,7 +16,7 @@ Luft is built in pieces, each with its own design and plan:
 |---|---|---|
 | 1 | Board, move generation, UCI | Done. Move counts match published perft results; fuzzed against [shakmaty](https://crates.io/crates/shakmaty) |
 | 2 | Alpha-beta search, hand-written evaluation, match harness | Code done. The first matches (beating a random mover, measuring each pruning rule) have not been run yet |
-| 2b | A learned pruning model compared against the textbook rules | Not started |
+| 2b | A learned pruning model compared against the textbook rules | Designed and planned, not built. Its matches need piece 2's matches first |
 | 3 | Value network distilled from public data | Not started |
 | 4 | Learned search control | Not started |
 | 5 | Compression, SIMD, multithreading | Not started |
@@ -108,6 +108,8 @@ running it.
 - [Piece 1 plan](docs/plans/2026-12-07-piece-1-board-movegen-uci.md)
 - [Piece 2 design](docs/design/2026-12-07-piece-2-search-harness.md) and
   [plan](docs/plans/2026-12-07-piece-2-search-harness.md)
+- [Piece 2b design](docs/design/2026-12-08-piece-2b-learned-cut.md) and
+  [plan](docs/plans/2026-12-08-piece-2b-learned-cut.md)
 
 ## License
 

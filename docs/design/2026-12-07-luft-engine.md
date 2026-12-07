@@ -115,7 +115,9 @@ The multi-feature learned version replacing all pruning rules is the new part.
 
 ## Proof of concept (piece 2b)
 
-Runs on Luft's own code once piece 2 exists, so nothing is thrown away.
+Runs on Luft's own code once piece 2 exists, so nothing is thrown away. Detailed in
+`docs/design/2026-12-08-piece-2b-learned-cut.md`, with its plan in
+`docs/plans/2026-12-08-piece-2b-learned-cut.md`.
 
 - **Engine A (baseline):** the piece 2 search with textbook null-move, futility and
   late-move-reduction rules.
