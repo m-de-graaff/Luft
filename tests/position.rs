@@ -170,3 +170,12 @@ fn move_counters_saturate_instead_of_overflowing() {
     let next = pos.make_move(Move::new(Square::parse("e8").unwrap(), Square::parse("d8").unwrap(), MoveKind::Normal));
     assert_eq!(next.to_fen(), "3k4/8/8/8/8/8/8/4K3 w - - 65535 65535");
 }
+
+#[test]
+fn null_move_passes_the_turn_and_clears_en_passant() {
+    let pos = Position::from_fen("rnbqkbnr/pppp1ppp/8/8/3Pp3/8/PPP1PPPP/RNBQKBNR b KQkq d3 0 3").unwrap();
+    let passed = pos.make_null_move();
+    assert_eq!(passed.to_fen(), "rnbqkbnr/pppp1ppp/8/8/3Pp3/8/PPP1PPPP/RNBQKBNR w KQkq - 1 3");
+    assert_eq!(passed.hash(), passed.compute_hash());
+    assert_eq!(passed.make_null_move().side(), Color::Black);
+}

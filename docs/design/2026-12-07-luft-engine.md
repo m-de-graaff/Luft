@@ -54,6 +54,8 @@ Each piece ships on its own and gets its own implementation plan.
 | 5 | Compression and SIMD tuning | 3 | Size and speed targets hit with no Elo loss |
 
 Plan for piece 1: `docs/plans/2026-12-07-piece-1-board-movegen-uci.md`.
+Design and plan for piece 2: `docs/design/2026-12-07-piece-2-search-harness.md`,
+`docs/plans/2026-12-07-piece-2-search-harness.md`.
 
 ## Additions by piece
 
